@@ -166,25 +166,25 @@
 
     window.addEventListener('resize', () => { resize(); createFireflies(); });
 
-    // --- Fireflies: small bright sparks that drift independently ---
-    const FIREFLY_COUNT = 18;
-    let fireflies = [];
+    // --- Streaks: tiny ember trails that flash briefly every few seconds ---
+    let streaks = [];
+    let nextStreakTime = 0;
 
-    function createFireflies() {
-      fireflies = [];
-      for (let i = 0; i < FIREFLY_COUNT; i++) {
-        fireflies.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          vx: (Math.random() - 0.5) * 0.6,
-          vy: (Math.random() - 0.5) * 0.6,
-          phase: Math.random() * Math.PI * 2,
-          speed: 0.8 + Math.random() * 1.2,       // flicker speed
-          drift: 0.3 + Math.random() * 0.4,        // wander speed
-          hue: Math.random() < 0.7 ? 42 + Math.random() * 16 : 280 + Math.random() * 20,
-        });
-      }
+    function spawnStreak(t) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.5 + Math.random() * 2;
+      streaks.push({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0,
+        maxLife: 0.3 + Math.random() * 0.4, // 0.3–0.7 seconds
+        hue: Math.random() < 0.7 ? 38 + Math.random() * 16 : 275 + Math.random() * 15,
+      });
     }
+
+    function createFireflies() {} // kept for resize handler compatibility
 
     resize();
     buildGraph();
@@ -270,36 +270,36 @@
         ctx.fill();
       }
 
-      // draw fireflies
-      for (const f of fireflies) {
-        // gentle random walk (change direction slowly)
-        f.vx += (Math.random() - 0.5) * 0.04;
-        f.vy += (Math.random() - 0.5) * 0.04;
-        const speed = Math.sqrt(f.vx * f.vx + f.vy * f.vy);
-        if (speed > f.drift) { f.vx *= f.drift / speed; f.vy *= f.drift / speed; }
-        f.x += f.vx;
-        f.y += f.vy;
+      // spawn streaks: ~1 every 2–4 seconds
+      if (t > nextStreakTime) {
+        spawnStreak(t);
+        nextStreakTime = t + 2 + Math.random() * 2;
+      }
 
-        // wrap around edges with padding
-        if (f.x < -20) f.x = width + 20;
-        if (f.x > width + 20) f.x = -20;
-        if (f.y < -20) f.y = height + 20;
-        if (f.y > height + 20) f.y = -20;
+      // draw streaks
+      const dt = 1 / 60;
+      for (let i = streaks.length - 1; i >= 0; i--) {
+        const s = streaks[i];
+        s.life += dt;
+        if (s.life > s.maxLife) { streaks.splice(i, 1); continue; }
 
-        // flicker: sharp on/off pulse
-        const flicker = Math.pow(Math.sin(t * f.speed * Math.PI * 2 + f.phase), 8);
-        if (flicker < 0.01) continue;
+        s.x += s.vx;
+        s.y += s.vy;
 
-        const r = 2 + flicker * 2;
-        const glow = 8 + flicker * 20;
+        // fade in fast, fade out slow
+        const progress = s.life / s.maxLife;
+        const alpha = progress < 0.15 ? progress / 0.15 : 1 - (progress - 0.15) / 0.85;
+        const trailLen = 12 + progress * 8;
+
         ctx.save();
-        ctx.globalAlpha = flicker * 0.9;
-        ctx.shadowColor = `hsla(${f.hue}, 80%, 75%, 1)`;
-        ctx.shadowBlur = glow;
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.strokeStyle = `hsla(${s.hue}, 60%, 75%, 1)`;
+        ctx.lineWidth = 0.8;
         ctx.beginPath();
-        ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = `hsla(${f.hue}, 80%, 85%, 1)`;
-        ctx.fill();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x - s.vx / Math.sqrt(s.vx*s.vx + s.vy*s.vy) * trailLen,
+                   s.y - s.vy / Math.sqrt(s.vx*s.vx + s.vy*s.vy) * trailLen);
+        ctx.stroke();
         ctx.restore();
       }
 
