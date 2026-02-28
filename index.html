@@ -71,7 +71,7 @@
     const ROTATION_SPEED = 0.06;    // radians per second
     const OSCILLATION_AMP = 0.02;   // positional breathing
     const OSCILLATION_SPEED = 0.4;  // cycles per second
-    const SPREAD = 0.38;            // how much of the viewport the graph fills
+    const SPREAD = 0.9;             // how much of the viewport the graph fills
 
     let nodes = [];
     let edges = [];
@@ -169,7 +169,7 @@
       rx = cx;
 
       // weak perspective: nodes farther away are slightly smaller/dimmer
-      const scale = Math.min(width, height) * SPREAD;
+      const scale = Math.max(width, height) * SPREAD;
       const depth = 1 / (1.8 + rz * 0.3); // subtle depth scaling
       const sx = width / 2 + rx * scale * depth;
       const sy = height / 2 + ry * scale * depth;
