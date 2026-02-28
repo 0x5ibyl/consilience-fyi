@@ -71,98 +71,173 @@
   <script>
     const canvas = document.getElementById('particles');
     const ctx = canvas.getContext('2d');
-    let width, height, particles, mouse;
-    const LINK_DIST = 140;
-    const PARTICLE_COUNT_BASE = 80;
+    let width, height;
+
+    // --- Graph generation in 3D ---
+    const NODE_COUNT = 60;
+    const EDGE_LINK_DIST = 0.38;   // connection radius in unit-sphere space
+    const ROTATION_SPEED = 0.06;    // radians per second
+    const OSCILLATION_AMP = 0.02;   // positional breathing
+    const OSCILLATION_SPEED = 0.4;  // cycles per second
+    const SPREAD = 0.38;            // how much of the viewport the graph fills
+
+    let nodes = [];
+    let edges = [];
+
+    function buildGraph() {
+      nodes = [];
+      edges = [];
+
+      // place nodes on a soft sphere (Fibonacci lattice for even spacing)
+      const golden = (1 + Math.sqrt(5)) / 2;
+      for (let i = 0; i < NODE_COUNT; i++) {
+        const theta = Math.acos(1 - 2 * (i + 0.5) / NODE_COUNT);
+        const phi = 2 * Math.PI * i / golden;
+        // jitter radially so it's not a perfect shell
+        const r = 0.7 + Math.random() * 0.3;
+        nodes.push({
+          // base position in 3D (unit sphere-ish)
+          bx: r * Math.sin(theta) * Math.cos(phi),
+          by: r * Math.sin(theta) * Math.sin(phi),
+          bz: r * Math.cos(theta),
+          r: Math.random() * 1.2 + 0.8,
+          hue: Math.random() < 0.6 ? 38 + Math.random() * 22 : 268 + Math.random() * 34,
+          phase: Math.random() * Math.PI * 2, // oscillation phase offset
+        });
+      }
+
+      // build edges: connect pairs within distance threshold (stable topology)
+      for (let i = 0; i < NODE_COUNT; i++) {
+        for (let j = i + 1; j < NODE_COUNT; j++) {
+          const dx = nodes[i].bx - nodes[j].bx;
+          const dy = nodes[i].by - nodes[j].by;
+          const dz = nodes[i].bz - nodes[j].bz;
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (dist < EDGE_LINK_DIST) {
+            edges.push([i, j, dist]);
+          }
+        }
+      }
+
+      // ensure every node has at least one edge (connect to nearest if isolated)
+      for (let i = 0; i < NODE_COUNT; i++) {
+        const hasEdge = edges.some(e => e[0] === i || e[1] === i);
+        if (!hasEdge) {
+          let bestJ = -1, bestD = Infinity;
+          for (let j = 0; j < NODE_COUNT; j++) {
+            if (j === i) continue;
+            const dx = nodes[i].bx - nodes[j].bx;
+            const dy = nodes[i].by - nodes[j].by;
+            const dz = nodes[i].bz - nodes[j].bz;
+            const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (d < bestD) { bestD = d; bestJ = j; }
+          }
+          edges.push([Math.min(i, bestJ), Math.max(i, bestJ), bestD]);
+        }
+      }
+    }
 
     function resize() {
       width = canvas.width = window.innerWidth;
       height = canvas.height = window.innerHeight;
     }
 
-    function createParticles() {
-      const count = Math.round(PARTICLE_COUNT_BASE * Math.min(width * height / (1920 * 1080), 1.5));
-      particles = [];
-      for (let i = 0; i < count; i++) {
-        particles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          vx: (Math.random() - 0.5) * 0.4,
-          vy: (Math.random() - 0.5) * 0.4,
-          r: Math.random() * 1.5 + 0.5,
-          hue: Math.random() < 0.6 ? 40 + Math.random() * 20 : 270 + Math.random() * 30,
-        });
-      }
-    }
+    // mouse interaction: tilt the graph slightly toward cursor
+    let mouse = { x: 0.5, y: 0.5 }; // normalized 0-1
+    window.addEventListener('mousemove', e => {
+      mouse.x = e.clientX / width;
+      mouse.y = e.clientY / height;
+    });
 
-    mouse = { x: null, y: null };
-    window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
-    window.addEventListener('mouseleave', () => { mouse.x = null; mouse.y = null; });
-    window.addEventListener('resize', () => { resize(); createParticles(); });
+    window.addEventListener('resize', () => { resize(); });
 
     resize();
-    createParticles();
+    buildGraph();
 
-    function frame() {
+    function project(x, y, z, t) {
+      // slow Y-axis rotation
+      const cosR = Math.cos(t * ROTATION_SPEED);
+      const sinR = Math.sin(t * ROTATION_SPEED);
+      let rx = x * cosR - z * sinR;
+      let rz = x * sinR + z * cosR;
+      let ry = y;
+
+      // slight tilt based on mouse (±0.15 rad)
+      const tiltX = (mouse.y - 0.5) * 0.3;
+      const tiltY = (mouse.x - 0.5) * -0.3;
+
+      // tilt around X axis
+      const cy = ry * Math.cos(tiltX) - rz * Math.sin(tiltX);
+      const cz = ry * Math.sin(tiltX) + rz * Math.cos(tiltX);
+      ry = cy; rz = cz;
+
+      // tilt around Y axis
+      const cx = rx * Math.cos(tiltY) - rz * Math.sin(tiltY);
+      rz = rx * Math.sin(tiltY) + rz * Math.cos(tiltY);
+      rx = cx;
+
+      // weak perspective: nodes farther away are slightly smaller/dimmer
+      const scale = Math.min(width, height) * SPREAD;
+      const depth = 1 / (1.8 + rz * 0.3); // subtle depth scaling
+      const sx = width / 2 + rx * scale * depth;
+      const sy = height / 2 + ry * scale * depth;
+
+      return { sx, sy, depth, rz };
+    }
+
+    function frame(now) {
+      const t = now / 1000;
       ctx.clearRect(0, 0, width, height);
 
-      for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        if (p.x < 0) p.x = width;
-        if (p.x > width) p.x = 0;
-        if (p.y < 0) p.y = height;
-        if (p.y > height) p.y = 0;
-      }
+      // compute projected positions for all nodes
+      const projected = nodes.map((n, i) => {
+        // oscillate each node gently around its base position
+        const osc = Math.sin(t * OSCILLATION_SPEED * Math.PI * 2 + n.phase) * OSCILLATION_AMP;
+        const x = n.bx + osc;
+        const y = n.by + osc * 0.7;
+        const z = n.bz + osc * 0.5;
+        return project(x, y, z, t);
+      });
 
-      // draw links
-      for (let i = 0; i < particles.length; i++) {
-        for (let j = i + 1; j < particles.length; j++) {
-          const dx = particles[i].x - particles[j].x;
-          const dy = particles[i].y - particles[j].y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist < LINK_DIST) {
-            const alpha = (1 - dist / LINK_DIST) * 0.15;
-            ctx.strokeStyle = `rgba(160, 140, 100, ${alpha})`;
-            ctx.lineWidth = 0.5;
-            ctx.beginPath();
-            ctx.moveTo(particles[i].x, particles[i].y);
-            ctx.lineTo(particles[j].x, particles[j].y);
-            ctx.stroke();
-          }
-        }
-      }
+      // sort edges by average depth for painter's algorithm
+      const sortedEdges = edges.map(([i, j, dist]) => {
+        const avgZ = (projected[i].rz + projected[j].rz) / 2;
+        return { i, j, dist, avgZ };
+      }).sort((a, b) => a.avgZ - b.avgZ);
 
-      // draw links to mouse
-      if (mouse.x !== null) {
-        for (const p of particles) {
-          const dx = p.x - mouse.x;
-          const dy = p.y - mouse.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist < LINK_DIST * 1.5) {
-            const alpha = (1 - dist / (LINK_DIST * 1.5)) * 0.25;
-            ctx.strokeStyle = `rgba(196, 160, 80, ${alpha})`;
-            ctx.lineWidth = 0.6;
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(mouse.x, mouse.y);
-            ctx.stroke();
-          }
-        }
-      }
-
-      // draw particles
-      for (const p of particles) {
+      // draw edges
+      for (const e of sortedEdges) {
+        const a = projected[e.i];
+        const b = projected[e.j];
+        const alpha = ((a.depth + b.depth) / 2 - 0.35) * 0.4;
+        if (alpha <= 0) continue;
+        ctx.strokeStyle = `rgba(160, 140, 100, ${Math.min(alpha, 0.22)})`;
+        ctx.lineWidth = Math.max(0.3, (a.depth + b.depth) * 0.4);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = `hsla(${p.hue}, 50%, 70%, 0.6)`;
+        ctx.moveTo(a.sx, a.sy);
+        ctx.lineTo(b.sx, b.sy);
+        ctx.stroke();
+      }
+
+      // sort nodes by depth for painter's algorithm
+      const sortedNodes = nodes.map((n, i) => ({ n, p: projected[i], i }))
+        .sort((a, b) => a.p.rz - b.p.rz);
+
+      // draw nodes
+      for (const { n, p } of sortedNodes) {
+        const alpha = (p.depth - 0.35) * 1.2;
+        if (alpha <= 0) continue;
+        const r = n.r * p.depth * 1.6;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${n.hue}, 50%, 70%, ${Math.min(alpha, 0.7)})`;
         ctx.fill();
       }
 
       requestAnimationFrame(frame);
     }
 
-    frame();
+    requestAnimationFrame(frame);
   </script>
 </body>
 </html>
