@@ -164,10 +164,31 @@
       mouse.y = e.clientY / height;
     });
 
-    window.addEventListener('resize', () => { resize(); });
+    window.addEventListener('resize', () => { resize(); createFireflies(); });
+
+    // --- Fireflies: small bright sparks that drift independently ---
+    const FIREFLY_COUNT = 18;
+    let fireflies = [];
+
+    function createFireflies() {
+      fireflies = [];
+      for (let i = 0; i < FIREFLY_COUNT; i++) {
+        fireflies.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: (Math.random() - 0.5) * 0.6,
+          vy: (Math.random() - 0.5) * 0.6,
+          phase: Math.random() * Math.PI * 2,
+          speed: 0.8 + Math.random() * 1.2,       // flicker speed
+          drift: 0.3 + Math.random() * 0.4,        // wander speed
+          hue: Math.random() < 0.7 ? 42 + Math.random() * 16 : 280 + Math.random() * 20,
+        });
+      }
+    }
 
     resize();
     buildGraph();
+    createFireflies();
 
     function project(x, y, z, t) {
       // slow Y-axis rotation
@@ -247,6 +268,39 @@
         ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
         ctx.fillStyle = `hsla(${n.hue}, 50%, 70%, ${Math.min(alpha, 0.7)})`;
         ctx.fill();
+      }
+
+      // draw fireflies
+      for (const f of fireflies) {
+        // gentle random walk (change direction slowly)
+        f.vx += (Math.random() - 0.5) * 0.04;
+        f.vy += (Math.random() - 0.5) * 0.04;
+        const speed = Math.sqrt(f.vx * f.vx + f.vy * f.vy);
+        if (speed > f.drift) { f.vx *= f.drift / speed; f.vy *= f.drift / speed; }
+        f.x += f.vx;
+        f.y += f.vy;
+
+        // wrap around edges with padding
+        if (f.x < -20) f.x = width + 20;
+        if (f.x > width + 20) f.x = -20;
+        if (f.y < -20) f.y = height + 20;
+        if (f.y > height + 20) f.y = -20;
+
+        // flicker: sharp on/off pulse
+        const flicker = Math.pow(Math.sin(t * f.speed * Math.PI * 2 + f.phase), 8);
+        if (flicker < 0.01) continue;
+
+        const r = 2 + flicker * 2;
+        const glow = 8 + flicker * 20;
+        ctx.save();
+        ctx.globalAlpha = flicker * 0.9;
+        ctx.shadowColor = `hsla(${f.hue}, 80%, 75%, 1)`;
+        ctx.shadowBlur = glow;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${f.hue}, 80%, 85%, 1)`;
+        ctx.fill();
+        ctx.restore();
       }
 
       requestAnimationFrame(frame);
